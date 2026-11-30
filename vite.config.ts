@@ -11,6 +11,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
+        injectRegister: 'auto',
         includeAssets: [
           'icon.svg',
           'apple-touch-icon.png',
@@ -59,18 +60,19 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
+          navigateFallback: 'index.html',
           runtimeCaching: [
             {
-              urlPattern: ({ url }) =>
-                url.pathname.startsWith('/api/articles') ||
-                url.pathname.startsWith('/api/questions'),
+              urlPattern: ({ request, url }) =>
+                request.mode === 'navigate' ||
+                url.pathname.startsWith('/api/articles'),
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'docsexprime-api-cache',
+                cacheName: 'docsexprime-public-cache',
                 networkTimeoutSeconds: 4,
                 expiration: {
                   maxEntries: 60,
-                  maxAgeSeconds: 60 * 60 * 24 * 7, // 7 days
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

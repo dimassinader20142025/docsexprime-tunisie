@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
+import { useSyncExternalStore } from 'react';
 import { Send, HelpCircle, CheckCircle, User, Calendar, MessageCircle, AlertCircle } from 'lucide-react';
-import { QAPair, Language, CrisisDetectionResult, DirectoryStructureType } from '../types';
+import { Language, CrisisDetectionResult, DirectoryStructureType, QAPair } from '../types';
 import { translations } from '../data/translations';
-import { fetchJsonWithRetry } from '../utils/api';
 import { detectCrisisProtocol } from '../utils/crisisProtocol';
+import { getQuestionsSnapshot, refreshQuestions, subscribeQuestions } from '../utils/resources';
 import CrisisBanner from './CrisisBanner';
 
 interface ForumQAProps {
@@ -19,20 +20,7 @@ export default function ForumQA({
   onClearInitialQuestion,
   onOpenDirectory,
 }: ForumQAProps) {
-  const [questions, setQuestions] = useState<QAPair[]>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const cached = localStorage.getItem('docsexprime_cache_questions');
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed)) return parsed;
-        }
-      } catch {
-        // ignore storage errors
-      }
-    }
-    return [];
-  });
+  const questions = useSyncExternalStore(subscribeQuestions, getQuestionsSnapshot, getQuestionsSnapshot);
   const [questionText, setQuestionText] = useState('');
   const [authorAge, setAuthorAge] = useState<number | ''>('');
   const [authorGender, setAuthorGender] = useState('non_precise');
@@ -46,29 +34,9 @@ export default function ForumQA({
   const activeCrisis =
     liveCrisis?.triggered ? liveCrisis : submittedCrisis?.triggered ? submittedCrisis : null;
 
-  // Fetch questions on load
   const fetchQuestions = async () => {
-    try {
-      const data = await fetchJsonWithRetry<QAPair[]>('/api/questions', undefined, 4, 800);
-      if (Array.isArray(data)) {
-        setQuestions(data);
-        try {
-          localStorage.setItem('docsexprime_cache_questions', JSON.stringify(data));
-        } catch {
-          // ignore storage errors
-        }
-      }
-    } catch (err) {
-      console.warn("Questions sync waiting for backend:", err);
-    }
+    await refreshQuestions();
   };
-
-  useEffect(() => {
-    fetchQuestions();
-    // Set up polling for real-time synchronization every 10 seconds (slightly relaxed)
-    const interval = setInterval(fetchQuestions, 10000);
-    return () => clearInterval(interval);
-  }, []);
 
   useEffect(() => {
     if (initialQuestionId && questions.length > 0) {
@@ -123,14 +91,14 @@ export default function ForumQA({
         setQuestionText('');
         setAuthorAge('');
         setAuthorGender('non_precise');
-        await fetchQuestions();
+        await fetchQuestions().catch(() => undefined);
         setActiveTab('unanswered');
         setSubmitSuccess(
           language === 'fr'
-            ? "Votre question a été soumise avec succès de manière 100% anonyme ! Elle apparaîtra ici dès qu'un sexologue clinicien y aura répondu."
+            ? "Votre question a été soumise. Elle apparaîtra dans le forum après validation clinique."
             : language === 'ar'
-            ? "تم إرسال سؤالك بنجاح وبسرية تامة 100%! سيظهر في المنتدى فور إجابة طبيب أو أخصائي عيادي عليه."
-            : "Your question has been successfully submitted 100% anonymously! It will appear here once a clinical sexologist answers it."
+            ? "تم إرسال سؤالك. سيظهر في المنتدى بعد المراجعة السريرية."
+            : "Your question has been submitted. It will appear in the forum after clinical review."
         );
       } else {
         throw new Error('Failed to submit question');
@@ -162,6 +130,15 @@ export default function ForumQA({
     return labels[g]?.[language] || '';
   };
 
+  const getAuthorLabel = (qa: QAPair) => {
+    const anonymous = language === 'fr' ? 'Anonyme' : language === 'ar' ? 'مجهول' : 'Anonymous';
+    const age = qa.authorAge
+      ? `, ${qa.authorAge} ${language === 'fr' ? 'ans' : language === 'ar' ? 'سنة' : 'years'}`
+      : '';
+    const gender = qa.authorGender ? ` (${getGenderLabel(qa.authorGender)})` : '';
+    return `${anonymous}${age}${gender}`;
+  };
+
   return (
     <div className="space-y-8 animate-fade-in">
       {/* Disclaimer */}
@@ -170,13 +147,15 @@ export default function ForumQA({
           <AlertCircle size={24} />
         </div>
         <div>
-          <h4 className="font-semibold text-slate-800">Anonymat Absolu Garanti</h4>
+          <h4 className="font-semibold text-slate-800">
+            {language === 'fr' ? 'Confidentialité et anonymat' : language === 'ar' ? 'الخصوصية والسرية' : 'Privacy and anonymity'}
+          </h4>
           <p className="text-sm text-slate-600 mt-1 leading-relaxed">
-            {language === 'fr' 
-              ? "Aucune adresse IP, aucun compte et aucune donnée personnelle ne sont collectés. Posez vos questions sur la puberté, le corps, la contraception, les IST, la sexualité clinique, ou le consentement en toute liberté."
+            {language === 'fr'
+              ? "Aucun compte n'est requis. N'indiquez ni nom ni information permettant de vous identifier. Votre question et les réponses peuvent être visibles publiquement. Les données techniques nécessaires à l'hébergement et à la sécurité peuvent être traitées par les services de la plateforme."
               : language === 'ar'
-              ? "لا نجمع عناوين الـ IP، ولا نطلب حسابات أو أي بيانات شخصية. اطرح سؤالك حول البلوغ، الجسد، منع الحمل، الأمراض المنقولة جنسياً، أو العلاقات بكل حرية وسرية."
-              : "No IP addresses, accounts, or personal details are logged. Write freely about puberty, contraception, STIs, or emotional intimacy. Your privacy is protected."}
+              ? "لا يلزم إنشاء حساب. لا تذكر اسمك أو أي معلومات تمكن من التعرف عليك. قد يكون سؤالك والإجابات مرئيين للعامة. قد تعالج خدمات المنصة البيانات التقنية اللازمة للاستضافة والأمان."
+              : "No account is required. Do not include your name or identifying details. Questions and answers may be publicly visible. Technical data needed for hosting and security may be processed by platform services."}
           </p>
         </div>
       </div>
@@ -193,30 +172,33 @@ export default function ForumQA({
             onChange={(e) => setQuestionText(e.target.value)}
             placeholder={translations[language].questionPlaceholder}
             required
+            maxLength={4000}
             rows={3}
             className="w-full bg-white border border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100 focus:outline-none text-slate-800 rounded-xl px-4 py-3 text-sm transition-all"
           />
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">
+              <label htmlFor="question-author-age" className="block text-xs font-medium text-slate-500 mb-1">
                 {language === 'fr' ? 'Âge (Optionnel)' : language === 'ar' ? 'العمر (اختياري)' : 'Age (Optional)'}
               </label>
               <input
+                id="question-author-age"
                 type="number"
                 min="10"
                 max="99"
                 value={authorAge}
                 onChange={(e) => setAuthorAge(e.target.value ? parseInt(e.target.value) : '')}
-                placeholder="Ex: 18"
+                placeholder={language === 'fr' ? 'Ex : 18' : language === 'ar' ? 'مثال: 18' : 'e.g. 18'}
                 className="w-full bg-white border border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100 focus:outline-none text-slate-800 rounded-xl px-4 py-2 text-sm transition-all"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">
+              <label htmlFor="question-author-gender" className="block text-xs font-medium text-slate-500 mb-1">
                 {language === 'fr' ? 'Identité de genre (Optionnel)' : language === 'ar' ? 'الجنس (اختياري)' : 'Gender (Optional)'}
               </label>
               <select
+                id="question-author-gender"
                 value={authorGender}
                 onChange={(e) => setAuthorGender(e.target.value)}
                 className="w-full bg-white border border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100 focus:outline-none text-slate-750 rounded-xl px-4 py-2 text-sm transition-all"
@@ -244,14 +226,14 @@ export default function ForumQA({
               className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-medium rounded-xl text-sm transition-all shadow-md shadow-indigo-100 flex items-center gap-2"
             >
               <Send size={16} />
-              {isSubmitting 
-                ? (language === 'fr' ? 'Envoi...' : 'جاري الإرسال...') 
+              {isSubmitting
+                ? (language === 'fr' ? 'Envoi...' : language === 'ar' ? 'جاري الإرسال...' : 'Submitting...')
                 : translations[language].submitQuestion}
             </button>
           </div>
-          {error && <p className="text-xs text-rose-600 font-medium">{error}</p>}
+          {error && <p role="alert" className="text-xs text-rose-600 font-medium">{error}</p>}
           {submitSuccess && (
-            <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-medium">
+            <div role="status" aria-live="polite" className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-medium">
               {submitSuccess}
             </div>
           )}
@@ -294,7 +276,7 @@ export default function ForumQA({
         {activeTab === 'answered' ? (
           answeredList.length === 0 ? (
             <div className="text-center py-12 text-slate-500 text-sm">
-              {language === 'fr' ? "Aucune question répondue pour le moment." : "لا توجد أسئلة تمت الإجابة عنها بعد."}
+              {language === 'fr' ? "Aucune question répondue pour le moment." : language === 'ar' ? "لا توجد أسئلة تمت الإجابة عنها بعد." : "No answered questions yet."}
             </div>
           ) : (
             <div className="space-y-4">
@@ -309,7 +291,7 @@ export default function ForumQA({
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-[11px] font-semibold bg-slate-50 text-slate-600 px-2.5 py-0.5 rounded-full flex items-center gap-1 border border-slate-100">
                           <User size={10} />
-                          Anonyme {qa.authorAge ? `, ${qa.authorAge} ans` : ''} {qa.authorGender ? `(${getGenderLabel(qa.authorGender)})` : ''}
+                          {getAuthorLabel(qa)}
                         </span>
                         <span className="text-[10px] text-slate-400 flex items-center gap-1">
                           <Calendar size={10} />
@@ -338,12 +320,6 @@ export default function ForumQA({
                         )}
                       </div>
                       <p className="text-[14px] text-slate-700 leading-relaxed whitespace-pre-wrap pt-1">{qa.answer}</p>
-                      {qa.clinicalNote && (
-                        <div className="mt-3 bg-slate-50 rounded-xl p-3 border border-slate-200/60">
-                          <p className="text-xs font-semibold text-indigo-600 font-display">Note Sexologique Clinique :</p>
-                          <p className="text-xs text-slate-500 italic mt-0.5">{qa.clinicalNote}</p>
-                        </div>
-                      )}
                     </div>
                   </div>
                 </div>
@@ -354,8 +330,10 @@ export default function ForumQA({
           unansweredList.length === 0 ? (
             <div className="text-center py-12 text-slate-500 text-sm">
               {language === 'fr' 
-                ? "Aucune question en attente. Tout est traité !" 
-                : "لا توجد أسئلة في الانتظار حالياً. تم الرد على الجميع!"}
+                ? "Aucune question en attente. Tout est traité !"
+                : language === 'ar'
+                ? "لا توجد أسئلة في الانتظار حالياً. تم الرد على الجميع!"
+                : "No questions are currently waiting for an answer."}
             </div>
           ) : (
             <div className="space-y-4">
@@ -367,13 +345,13 @@ export default function ForumQA({
                   <div className="space-y-1 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-[11px] font-semibold bg-slate-50 text-slate-600 px-2.5 py-0.5 rounded-full border border-slate-100">
-                        Anonyme {qa.authorAge ? `, ${qa.authorAge} ans` : ''} {qa.authorGender ? `(${getGenderLabel(qa.authorGender)})` : ''}
+                        {getAuthorLabel(qa)}
                       </span>
                       <span className="text-[10px] text-slate-400">
                         {new Date(qa.createdAt).toLocaleDateString()}
                       </span>
                       <span className="text-[10px] bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full">
-                        {language === 'fr' ? 'En attente' : 'في الانتظار'}
+                        {language === 'fr' ? 'En attente' : language === 'ar' ? 'في الانتظار' : 'Pending'}
                       </span>
                     </div>
                     <p className="text-[15px] text-slate-500 leading-relaxed pt-1 italic">"{qa.question}"</p>

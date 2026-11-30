@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { HelpCircle, AlertCircle, CheckSquare, MessageSquare, Clipboard, BookOpen, Shield, Play, Pause, Square, Volume2, Sparkles, VolumeX } from 'lucide-react';
 import { QAPair, Language } from '../types';
 import ArticlesManagementDashboard from './ArticlesManagementDashboard';
@@ -169,22 +169,45 @@ export default function ClinicianDashboard({
     }
   };
 
-  const fetchQuestions = async () => {
+  const fetchQuestions = useCallback(async () => {
     try {
-      const data = await fetchJsonWithRetry<QAPair[]>('/api/questions', undefined, 4, 800);
+      const data = await fetchJsonWithRetry<QAPair[]>(
+        '/api/clinician/questions',
+        {
+          headers: { Authorization: `Bearer ${clinicianToken}` },
+          cache: 'no-store',
+        },
+        4,
+        800
+      );
       if (Array.isArray(data)) {
         setQuestions(data);
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.status === 401) {
+        onUnauthorized?.();
+        return;
+      }
       console.warn("Error syncing questions in ClinicianDashboard:", err);
     }
-  };
+  }, [clinicianToken, onUnauthorized]);
 
   useEffect(() => {
-    fetchQuestions();
-    const interval = setInterval(fetchQuestions, 10000);
-    return () => clearInterval(interval);
-  }, []);
+    void fetchQuestions();
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void fetchQuestions();
+    }, 30000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') void fetchQuestions();
+    };
+    window.addEventListener('focus', handleVisibility);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', handleVisibility);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [fetchQuestions]);
 
   const handlePublishAnswer = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -344,33 +367,41 @@ export default function ClinicianDashboard({
 
                 <form onSubmit={handlePublishAnswer} className="space-y-4">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                      {language === 'fr' ? 'Votre réponse clinique (Jeunes)' : 'الإجابة الطبية الموجهة للشباب'}
+                    <label htmlFor="clinician-answer" className="block text-xs font-semibold text-slate-600 mb-1.5">
+                      {language === 'fr' ? 'Votre réponse clinique (Jeunes)' : language === 'ar' ? 'الإجابة الطبية الموجهة للشباب' : 'Your clinical answer (Youth)'}
                     </label>
                     <textarea
+                      id="clinician-answer"
                       value={answerText}
                       onChange={(e) => setAnswerText(e.target.value)}
                       placeholder={language === 'fr' 
                         ? "Rédigez une réponse claire, bienveillante, scientifique, sans jargon et exempte de jugement moral..."
-                        : "اكتب إجابة واضحة ولطيفة ومبنية على أسس علمية ومناسبة للثقافة ومفهومة..."}
+                        : language === 'ar'
+                        ? "اكتب إجابة واضحة ولطيفة ومبنية على أسس علمية ومناسبة للثقافة ومفهومة..."
+                        : "Write a clear, compassionate, evidence-based answer without jargon or moral judgment..."}
                       required
+                      maxLength={12000}
                       rows={6}
                       className="w-full bg-white border border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100 focus:outline-none text-slate-800 rounded-xl px-4 py-3 text-sm transition-all"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1.5 flex items-center gap-1">
+                    <label htmlFor="clinician-note" className="block text-xs font-semibold text-slate-600 mb-1.5 flex items-center gap-1">
                       <Clipboard size={14} className="text-indigo-600" />
-                      {language === 'fr' ? 'Note Clinique et Théorique (Optionnel — Espace Étudiants/Pro)' : 'ملاحظات علمية وعلاجية (اختياري - لفضاء الطلبة والمهنيين)'}
+                      {language === 'fr' ? 'Note Clinique et Théorique (Optionnel — Espace Étudiants/Pro)' : language === 'ar' ? 'ملاحظات علمية وعلاجية (اختياري - لفضاء الطلبة والمهنيين)' : 'Clinical and theoretical note (Optional — Students/Professionals)'}
                     </label>
                     <textarea
+                      id="clinician-note"
                       value={clinicalNote}
                       onChange={(e) => setClinicalNote(e.target.value)}
                       placeholder={language === 'fr'
                         ? "Ajoutez des bases théoriques de sexologie clinique (psychanalytique, cognitivo-comportementale, etc.) pour vos collègues..."
-                        : "أضف أسساً نظرية أو علاجية خاصة بزملاء المهنة والطلبة حول هذه الحالة..."}
+                        : language === 'ar'
+                        ? "أضف أسساً نظرية أو علاجية خاصة بزملاء المهنة والطلبة حول هذه الحالة..."
+                        : "Add clinical sexology theory for colleagues and students..."}
                       rows={3}
+                      maxLength={2000}
                       className="w-full bg-white border border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100 focus:outline-none text-slate-700 rounded-xl px-4 py-3 text-xs transition-all"
                     />
                   </div>
@@ -381,23 +412,25 @@ export default function ClinicianDashboard({
                       onClick={() => setSelectedQuestionId(null)}
                       className="px-4 py-2 border border-slate-200 hover:bg-slate-50 text-slate-600 hover:text-slate-800 rounded-xl text-xs transition-colors cursor-pointer"
                     >
-                      {language === 'fr' ? 'Annuler' : 'إلغاء'}
+                      {language === 'fr' ? 'Annuler' : language === 'ar' ? 'إلغاء' : 'Cancel'}
                     </button>
                     <button
                       type="submit"
                       disabled={isSubmitting || !answerText.trim()}
                       className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-medium rounded-xl text-xs transition-all shadow-md shadow-indigo-100 cursor-pointer"
                     >
-                      {isSubmitting ? 'Publication...' : 'Publier la réponse'}
+                      {isSubmitting
+                        ? language === 'fr' ? 'Publication...' : language === 'ar' ? 'جاري النشر...' : 'Publishing...'
+                        : language === 'fr' ? 'Publier la réponse' : language === 'ar' ? 'نشر الإجابة' : 'Publish answer'}
                     </button>
                   </div>
-                  {error && <p className="text-xs text-red-500">{error}</p>}
+                  {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
                 </form>
               </div>
             ) : (
               <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-slate-500 space-y-4 shadow-sm">
                 {successMessage && (
-                  <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold">
+                  <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold" role="status">
                     {successMessage}
                   </div>
                 )}
@@ -575,8 +608,11 @@ export default function ClinicianDashboard({
                   {/* Speech Synthesis Voice selector dropdown */}
                   {voices.length > 0 && (
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-bold text-slate-400">Voice:</span>
+                      <label htmlFor="clinician-voice" className="text-[10px] font-bold text-slate-400">
+                        {language === 'fr' ? 'Voix :' : language === 'ar' ? 'الصوت:' : 'Voice:'}
+                      </label>
                       <select
+                        id="clinician-voice"
                         value={selectedVoice}
                         onChange={(e) => setSelectedVoice(e.target.value)}
                         className="bg-white border border-slate-200 text-slate-700 text-[10px] font-medium rounded-lg px-2 py-1 focus:outline-none focus:ring-1 focus:ring-indigo-500 max-w-[150px] cursor-pointer"

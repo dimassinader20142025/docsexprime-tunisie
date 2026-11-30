@@ -3,7 +3,9 @@ import path from 'path';
 import fs from 'fs';
 
 // Assure que le dossier data/ existe
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = process.env.DOCSEPRIME_DATA_DIR
+  ? path.resolve(process.env.DOCSEPRIME_DATA_DIR)
+  : path.join(process.cwd(), 'data');
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
@@ -103,6 +105,10 @@ export function answerQuestion(id: string, answer: string, clinicalNote: string 
 
 export function getAllArticles() {
   return db.prepare(`SELECT * FROM articles ORDER BY created_at DESC`).all() as DBArticle[];
+}
+
+export function getArticleById(id: string) {
+  return db.prepare(`SELECT * FROM articles WHERE id = @id`).get({ id }) as DBArticle | undefined;
 }
 
 export function insertArticle(a: DBArticle) {

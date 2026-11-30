@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useSyncExternalStore } from 'react';
 import { 
   Heart, 
   HelpCircle, 
@@ -35,17 +36,34 @@ import ResourceMap from './components/ResourceMap';
 import DecisionTreesSection from './components/DecisionTreesSection';
 import PWAInstallButton from './components/PWAInstallButton';
 import OfflineIndicator from './components/OfflineIndicator';
-import { articles } from './data/articles';
 import { quizzes } from './data/quizzes';
 import { decisionTrees } from './data/decisionTrees';
 import { supportStructures } from './data/directory';
+import {
+  getArticlesSnapshot,
+  getQuestionsSnapshot,
+  refreshArticles,
+  refreshQuestions,
+  subscribeArticles,
+  subscribeQuestions,
+} from './utils/resources';
+import { buildAppPath, parseAppLocation } from './utils/navigation';
 import { fetchJsonWithRetry } from './utils/api';
+import { useDialog } from './hooks/useDialog';
 
 export default function App() {
-  const [language, setLanguage] = useState<Language>('fr');
+  const [initialLocation] = useState(() => parseAppLocation(window.location.pathname + window.location.search));
+  const [language, setLanguage] = useState<Language>(() => {
+    try {
+      const saved = localStorage.getItem('docsexprime_language');
+      return saved === 'ar' || saved === 'en' ? saved : 'fr';
+    } catch {
+      return 'fr';
+    }
+  });
   const [userRole, setUserRole] = useState<'youth' | 'pro'>('youth');
-  const [activeTab, setActiveTab] = useState<'home' | 'articles' | 'decisions' | 'chat' | 'qa' | 'quizzes' | 'map'>('home');
-  const [directoryFilterType, setDirectoryFilterType] = useState<DirectoryStructureType | 'all'>('all');
+  const [activeTab, setActiveTab] = useState(initialLocation.tab);
+  const [directoryFilterType, setDirectoryFilterType] = useState(initialLocation.directoryFilter);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Clinician Authentication & Security State (token kept in memory only)
@@ -61,91 +79,76 @@ export default function App() {
   const [authError, setAuthError] = useState('');
   const [isExporting, setIsExporting] = useState(false);
   const [exportError, setExportError] = useState('');
+  const authDialogRef = useDialog<HTMLDivElement>(showAuthModal, () => setShowAuthModal(false));
 
-  // Global search and dynamic data states (cached locally for offline access)
+  // Global search and shared dynamic data. Public Q/A is kept in memory only.
   const [searchQuery, setSearchQuery] = useState('');
-  const [qaQuestions, setQaQuestions] = useState<any[]>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const cached = localStorage.getItem('docsexprime_cache_questions');
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed)) return parsed;
-        }
-      } catch {
-        // ignore storage errors
-      }
-    }
-    return [];
-  });
-  const [allArticles, setAllArticles] = useState<any[]>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const cached = localStorage.getItem('docsexprime_cache_articles');
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed) && parsed.length >= articles.length) return parsed;
-        }
-      } catch {
-        // ignore storage errors
-      }
-    }
-    return articles;
-  });
-  const [initialArticleId, setInitialArticleId] = useState<string | null>(null);
-  const [initialQuizId, setInitialQuizId] = useState<string | null>(null);
-  const [initialQuestionId, setInitialQuestionId] = useState<string | null>(null);
+  const qaQuestions = useSyncExternalStore(subscribeQuestions, getQuestionsSnapshot, getQuestionsSnapshot);
+  const allArticles = useSyncExternalStore(subscribeArticles, getArticlesSnapshot, getArticlesSnapshot);
+  const [initialArticleId, setInitialArticleId] = useState<string | null>(initialLocation.articleId);
+  const [initialQuizId, setInitialQuizId] = useState<string | null>(initialLocation.quizId);
+  const [initialQuestionId, setInitialQuestionId] = useState<string | null>(initialLocation.questionId);
 
-  // Fetch all questions for real-time global search index
   useEffect(() => {
-    let isMounted = true;
-    const fetchAllQuestions = async () => {
-      try {
-        const data = await fetchJsonWithRetry<any[]>('/api/questions', undefined, 4, 800);
-        if (isMounted && Array.isArray(data)) {
-          setQaQuestions(data);
-          try {
-            localStorage.setItem('docsexprime_cache_questions', JSON.stringify(data));
-          } catch {
-            // ignore quota errors
-          }
-        }
-      } catch (err) {
-        console.warn("Questions sync waiting for backend:", err);
-      }
-    };
-    fetchAllQuestions();
-    const interval = setInterval(fetchAllQuestions, 15000);
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-    };
-  }, []);
+    document.documentElement.lang = language;
+    document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
+    document.title = language === 'ar'
+      ? 'DocSexprime Tunisia — تثقيف جنسي سريري ودعم'
+      : language === 'en'
+      ? 'DocSexprime Tunisia — Clinical sexuality education and support'
+      : 'DocSexprime Tunisia — Éducation sexuelle clinique et soutien';
+    const description = document.querySelector('meta[name="description"]');
+    description?.setAttribute('content', language === 'ar'
+      ? 'مقالات علمية ومسارات قرارات ودليل المراكز في تونس بالعربية والفرنسية والإنجليزية.'
+      : language === 'en'
+      ? 'Clinical guides, decision trees, and a directory of support services in Tunisia.'
+      : 'Articles scientifiques, arbres décisionnels et annuaire de structures de soutien en Tunisie.');
+    try {
+      localStorage.setItem('docsexprime_language', language);
+    } catch {
+      // Language persistence is optional when storage is unavailable.
+    }
+  }, [language]);
 
-  // Fetch dynamic articles from SQLite to include newly published clinician articles
   useEffect(() => {
-    let isMounted = true;
-    const fetchAllArticles = async () => {
-      try {
-        const data = await fetchJsonWithRetry<any[]>('/api/articles', undefined, 4, 800);
-        if (isMounted && Array.isArray(data) && data.length > 0) {
-          setAllArticles(data);
-          try {
-            localStorage.setItem('docsexprime_cache_articles', JSON.stringify(data));
-          } catch {
-            // ignore quota errors
-          }
-        }
-      } catch (err) {
-        console.warn("Articles sync waiting for backend:", err);
-      }
+    if (userRole !== 'youth') return;
+
+    let active = true;
+    const syncResources = () => {
+      if (!active || document.visibilityState !== 'visible') return;
+      void refreshArticles().catch((err) => console.warn('Articles sync waiting for backend:', err));
+      void refreshQuestions().catch((err) => console.warn('Questions sync waiting for backend:', err));
     };
-    fetchAllArticles();
-    const interval = setInterval(fetchAllArticles, 15000);
+
+    syncResources();
+    const interval = setInterval(syncResources, 30000);
+    const syncWhenVisible = () => {
+      if (document.visibilityState === 'visible') syncResources();
+    };
+    document.addEventListener('visibilitychange', syncWhenVisible);
+    window.addEventListener('focus', syncWhenVisible);
+
     return () => {
-      isMounted = false;
+      active = false;
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', syncWhenVisible);
+      window.removeEventListener('focus', syncWhenVisible);
     };
+  }, [userRole]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const location = parseAppLocation(window.location.pathname + window.location.search);
+      setActiveTab(location.tab);
+      setDirectoryFilterType(location.directoryFilter);
+      setInitialArticleId(location.articleId);
+      setInitialQuizId(location.quizId);
+      setInitialQuestionId(location.questionId);
+      setSearchQuery('');
+      setMobileMenuOpen(false);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
   // Keyboard shortcut Ctrl+K to focus search input
@@ -219,18 +222,21 @@ export default function App() {
     setInitialArticleId(id);
     setActiveTab('articles');
     setSearchQuery('');
+    window.history.pushState({}, '', buildAppPath('articles', id));
   };
 
   const handleSelectQuiz = (id: string) => {
     setInitialQuizId(id);
     setActiveTab('quizzes');
     setSearchQuery('');
+    window.history.pushState({}, '', buildAppPath('quizzes', id));
   };
 
   const handleSelectQA = (id: string) => {
     setInitialQuestionId(id);
     setActiveTab('qa');
     setSearchQuery('');
+    window.history.pushState({}, '', buildAppPath('qa', id));
   };
 
   const t = translations[language];
@@ -238,14 +244,29 @@ export default function App() {
   // Helper for bottom nav or general tab switching
   const handleTabChange = (tab: 'home' | 'articles' | 'decisions' | 'chat' | 'qa' | 'quizzes' | 'map') => {
     setActiveTab(tab);
+    setInitialArticleId(null);
+    setInitialQuizId(null);
+    setInitialQuestionId(null);
     setMobileMenuOpen(false);
+    const nextPath = buildAppPath(tab);
+    if (window.location.pathname + window.location.search !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
   };
 
   const handleOpenDirectory = (type?: DirectoryStructureType) => {
-    setDirectoryFilterType(type || 'all');
+    const filter = type || 'all';
+    setDirectoryFilterType(filter);
     setActiveTab('map');
     setMobileMenuOpen(false);
     setSearchQuery('');
+    window.history.pushState({}, '', buildAppPath('map', null, filter));
+  };
+
+  const handleOpenedArticleChange = (id: string | null) => {
+    setInitialArticleId(id);
+    setActiveTab('articles');
+    window.history.pushState({}, '', buildAppPath('articles', id));
   };
 
   // Bouton d'urgence : redirection discrète immédiate
@@ -448,7 +469,7 @@ export default function App() {
   };
 
   return (
-    <div id="app-root-container" className="min-h-screen bg-[#F8FAFC] text-slate-800 font-sans flex flex-col justify-between selection:bg-indigo-500/20 selection:text-indigo-900 pb-16 md:pb-0">
+    <div id="app-root-container" dir={language === 'ar' ? 'rtl' : 'ltr'} className="min-h-screen bg-[#F8FAFC] text-slate-800 font-sans flex flex-col justify-between selection:bg-indigo-500/20 selection:text-indigo-900 pb-16 md:pb-0">
       
       {/* National Emergency Hotline Banner */}
       <div className="bg-gradient-to-r from-slate-950 via-indigo-950 to-slate-950 text-white text-[11px] py-1 px-4 text-center border-b border-indigo-900/40 flex items-center justify-between gap-3">
@@ -499,6 +520,7 @@ export default function App() {
             <button
               onClick={handleQuickExit}
               title={t.quickExit}
+              aria-label={t.quickExit}
               className="flex items-center gap-1.5 px-2.5 py-1.5 bg-rose-600/90 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
               <ShieldAlert size={14} />
@@ -509,6 +531,8 @@ export default function App() {
             <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800">
               <button
                 onClick={() => setLanguage('fr')}
+                aria-pressed={language === 'fr'}
+                aria-label="Français"
                 className={`px-2 py-1 text-xs font-bold rounded-lg transition-all ${
                   language === 'fr' ? 'bg-slate-850 text-slate-200 shadow-sm' : 'text-slate-500 hover:text-slate-300'
                 }`}
@@ -517,6 +541,8 @@ export default function App() {
               </button>
               <button
                 onClick={() => setLanguage('ar')}
+                aria-pressed={language === 'ar'}
+                aria-label="العربية"
                 className={`px-2 py-1 text-xs font-bold rounded-lg transition-all ${
                   language === 'ar' ? 'bg-slate-850 text-slate-200 shadow-sm' : 'text-slate-500 hover:text-slate-300'
                 }`}
@@ -525,6 +551,8 @@ export default function App() {
               </button>
               <button
                 onClick={() => setLanguage('en')}
+                aria-pressed={language === 'en'}
+                aria-label="English"
                 className={`px-2 py-1 text-xs font-bold rounded-lg transition-all ${
                   language === 'en' ? 'bg-slate-850 text-slate-200 shadow-sm' : 'text-slate-500 hover:text-slate-300'
                 }`}
@@ -538,8 +566,10 @@ export default function App() {
               <button
                 onClick={() => {
                   setUserRole('youth');
-                  setActiveTab('home');
+                  handleTabChange('home');
                 }}
+                aria-pressed={userRole === 'youth'}
+                aria-label={t.roleYouth}
                 className={`px-2.5 sm:px-3 py-1 rounded-lg transition-all flex items-center gap-1.5 ${
                   userRole === 'youth'
                     ? 'bg-indigo-600 text-white font-semibold'
@@ -551,6 +581,8 @@ export default function App() {
               </button>
               <button
                 onClick={handleSelectProRole}
+              aria-pressed={userRole === 'pro'}
+              aria-label={t.rolePro}
                 className={`px-2.5 sm:px-3 py-1 rounded-lg transition-all flex items-center gap-1.5 ${
                   userRole === 'pro'
                     ? 'bg-emerald-600 text-white font-semibold'
@@ -565,6 +597,11 @@ export default function App() {
             {/* Mobile Menu Icon */}
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              aria-expanded={mobileMenuOpen}
+              aria-controls="mobile-navigation"
+              aria-label={mobileMenuOpen
+                ? (language === 'fr' ? 'Fermer le menu' : language === 'ar' ? 'إغلاق القائمة' : 'Close menu')
+                : (language === 'fr' ? 'Ouvrir le menu' : language === 'ar' ? 'فتح القائمة' : 'Open menu')}
               className="p-2 text-slate-400 hover:text-slate-200 bg-slate-800 rounded-xl md:hidden transition-colors"
             >
               {mobileMenuOpen ? <X size={18} /> : <Menu size={18} />}
@@ -577,7 +614,7 @@ export default function App() {
 
       {/* Mobile Drawer Menu */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 top-[65px] bg-[#0F172A] z-30 p-6 flex flex-col gap-6 border-b border-slate-800 md:hidden animate-fade-in text-white">
+        <div id="mobile-navigation" className="fixed inset-0 top-[65px] bg-[#0F172A] z-30 p-6 flex flex-col gap-6 border-b border-slate-800 md:hidden animate-fade-in text-white">
           <div className="flex flex-col gap-3">
             <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 px-3">
               Navigation
@@ -669,6 +706,7 @@ export default function App() {
               {searchQuery ? (
                 <button
                   onClick={() => setSearchQuery('')}
+                  aria-label={language === 'fr' ? 'Effacer la recherche' : language === 'ar' ? 'مسح البحث' : 'Clear search'}
                   className="absolute inset-y-0 right-0 pr-4 flex items-center text-slate-400 hover:text-slate-600 transition-colors"
                 >
                   <X size={18} />
@@ -776,11 +814,13 @@ export default function App() {
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5 mb-1">
                                   <span className="text-[9px] font-bold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">
-                                    {qaItem.answer ? (language === 'fr' ? 'Répondu' : 'تمت الإجابة') : (language === 'fr' ? 'En attente' : 'في الانتظار')}
+                                    {qaItem.answer
+                                      ? (language === 'fr' ? 'Répondu' : language === 'ar' ? 'تمت الإجابة' : 'Answered')
+                                      : (language === 'fr' ? 'En attente' : language === 'ar' ? 'في الانتظار' : 'Pending')}
                                   </span>
                                   {qaItem.authorAge && (
                                     <span className="text-[9px] text-slate-400 font-medium">
-                                      Anonyme, {qaItem.authorAge} ans
+                                      {language === 'fr' ? 'Anonyme' : language === 'ar' ? 'مجهول' : 'Anonymous'}, {qaItem.authorAge} {language === 'fr' ? 'ans' : language === 'ar' ? 'سنة' : 'years'}
                                     </span>
                                   )}
                                 </div>
@@ -919,8 +959,12 @@ export default function App() {
                   <User size={24} />
                 </div>
                 <div>
-                  <h4 className="font-bold text-sm text-slate-800">100% Anonyme</h4>
-                  <p className="text-xs text-slate-500 mt-0.5">Pas d'inscription requise</p>
+                  <h4 className="font-bold text-sm text-slate-800">
+                    {language === 'fr' ? 'Sans inscription' : language === 'ar' ? 'بدون تسجيل' : 'No account required'}
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {language === 'fr' ? "Pas d'inscription requise" : language === 'ar' ? 'لا يلزم إنشاء حساب' : 'No registration required'}
+                  </p>
                 </div>
               </div>
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4">
@@ -1020,7 +1064,7 @@ export default function App() {
                 <ArticlesSection 
                   language={language} 
                   initialArticleId={initialArticleId}
-                  onClearInitialArticle={() => setInitialArticleId(null)}
+                  onOpenedArticleChange={handleOpenedArticleChange}
                 />
               </div>
             )}
@@ -1028,7 +1072,7 @@ export default function App() {
               <ArticlesSection 
                 language={language} 
                 initialArticleId={initialArticleId}
-                onClearInitialArticle={() => setInitialArticleId(null)}
+                onOpenedArticleChange={handleOpenedArticleChange}
               />
             )}
             {activeTab === 'decisions' && (
@@ -1126,11 +1170,11 @@ export default function App() {
       {/* Clinician Authentication Modal */}
       {showAuthModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
+          <div ref={authDialogRef} role="dialog" aria-modal="true" aria-labelledby="clinician-auth-title" className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-emerald-700">
                 <Lock size={20} />
-                <h3 className="font-bold text-base text-slate-900">
+                <h3 id="clinician-auth-title" className="font-bold text-base text-slate-900">
                   {needsClinicianSetup
                     ? (language === 'fr'
                         ? 'Configuration Initiale Praticien'
@@ -1143,6 +1187,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowAuthModal(false)}
+                aria-label={language === 'fr' ? 'Fermer' : language === 'ar' ? 'إغلاق' : 'Close'}
                 className="text-slate-400 hover:text-slate-600 p-1"
               >
                 <X size={18} />
@@ -1175,6 +1220,10 @@ export default function App() {
                       type={showPassword ? "text" : "password"}
                       value={passcodeInput}
                       onChange={(e) => setPasscodeInput(e.target.value)}
+                      data-autofocus
+                      aria-label={needsClinicianSetup
+                        ? (language === 'fr' ? 'Nouveau code praticien' : language === 'ar' ? 'رمز مهني جديد' : 'New clinician passcode')
+                        : t.authPasscodePlaceholder}
                       placeholder={
                         needsClinicianSetup
                           ? (language === 'fr'
@@ -1190,8 +1239,13 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
+                      aria-label={showPassword
+                        ? (language === 'fr' ? 'Masquer le code' : language === 'ar' ? 'إخفاء الرمز' : 'Hide passcode')
+                        : (language === 'fr' ? 'Afficher le code' : language === 'ar' ? 'إظهار الرمز' : 'Show passcode')}
                       className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
-                      title={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
+                      title={showPassword
+                        ? (language === 'fr' ? 'Masquer le mot de passe' : language === 'ar' ? 'إخفاء كلمة المرور' : 'Hide passcode')
+                        : (language === 'fr' ? 'Afficher le mot de passe' : language === 'ar' ? 'إظهار كلمة المرور' : 'Show passcode')}
                     >
                       {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                     </button>
@@ -1202,6 +1256,7 @@ export default function App() {
                       type={showPassword ? "text" : "password"}
                       value={confirmPasscodeInput}
                       onChange={(e) => setConfirmPasscodeInput(e.target.value)}
+                      aria-label={language === 'fr' ? 'Confirmer le code praticien' : language === 'ar' ? 'تأكيد رمز المهني' : 'Confirm clinician passcode'}
                       placeholder={
                         language === 'fr'
                           ? 'Confirmer le code d\'accès'
@@ -1246,7 +1301,7 @@ export default function App() {
 
       {/* Mobile Native Bottom Navigation Bar */}
       {userRole === 'youth' && (
-        <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 md:hidden flex items-center justify-around py-1.5 px-1 shadow-[0_-4px_20px_rgba(0,0,0,0.06)]">
+        <nav aria-label={language === 'fr' ? 'Navigation principale' : language === 'ar' ? 'التنقل الرئيسي' : 'Main navigation'} className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 md:hidden flex items-center justify-around py-1.5 px-1 shadow-[0_-4px_20px_rgba(0,0,0,0.06)]">
           <button
             onClick={() => handleTabChange('home')}
             className={`flex flex-col items-center gap-0.5 py-1 px-2 rounded-xl transition-all ${

@@ -120,10 +120,10 @@ export default function DecisionTreesSection({
         : 'Arbres Décisionnels Interactifs : Que faire si... ?',
     subtitle:
       language === 'ar'
-        ? 'أجب خطوة بخطوة للحصول على التوجيه الطبي أو القانوني المناسب لحالتك في تونس، حتى بدون إنترنت.'
+        ? 'أجب خطوة بخطوة للحصول على التوجيه الطبي أو القانوني المناسب لحالتك في تونس بعد تحميل الصفحة.'
         : language === 'en'
-        ? 'Answer step-by-step to receive evidence-based medical or legal action plans tailored to Tunisia, available even offline.'
-        : 'Répondez étape par étape pour obtenir une conduite à tenir médicale ou juridique adaptée à votre situation en Tunisie, accessible même hors ligne.',
+        ? 'Answer step-by-step to receive evidence-based medical or legal action plans tailored to Tunisia once this page has loaded.'
+        : 'Répondez étape par étape pour obtenir une conduite à tenir médicale ou juridique adaptée à votre situation en Tunisie, une fois cette page chargée.',
     step: language === 'ar' ? 'الخطوة' : language === 'en' ? 'Step' : 'Étape',
     back: language === 'ar' ? 'رجوع' : language === 'en' ? 'Back' : 'Étape précédente',
     restart: language === 'ar' ? 'إعادة البدء' : language === 'en' ? 'Restart' : 'Recommencer',

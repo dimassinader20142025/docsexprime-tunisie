@@ -14,10 +14,10 @@ export default function OfflineIndicator({ language }: OfflineIndicatorProps) {
 
   const text =
     language === 'ar'
-      ? 'الوضع غير المتصل: المقالات، مسارات القرار، الدليل الطبي والاختبارات تبقى متاحة بدون إنترنت.'
+      ? 'أنت غير متصل. قد تبقى المحتويات المحمّلة أو المخزنة مؤقتاً متاحة، لكن المحادثة والإرسال والتحديثات تتطلب اتصالاً.'
       : language === 'en'
-      ? 'Offline mode active: Articles, decision guides, clinic directory, and quizzes remain available.'
-      : 'Mode hors ligne actif : les articles, arbres décisionnels, l’annuaire et les quiz restent accessibles.';
+      ? 'You are offline. Previously loaded or cached content may remain available, but chat, submissions, and updates require a connection.'
+      : 'Vous êtes hors ligne. Les contenus déjà chargés ou mis en cache peuvent rester disponibles, mais la discussion, les envois et les mises à jour nécessitent une connexion.';
 
   return (
     <div

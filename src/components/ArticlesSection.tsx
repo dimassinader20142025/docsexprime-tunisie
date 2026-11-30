@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useSyncExternalStore } from 'react';
 import { 
   Search, 
   ChevronRight, 
@@ -20,10 +21,11 @@ import {
   Image as ImageIcon,
   Filter
 } from 'lucide-react';
-import { RubricId, Article, Language } from '../types';
-import { rubrics, articles as staticArticles } from '../data/articles';
+import { RubricId, Language } from '../types';
+import { rubrics } from '../data/articles';
 import { translations } from '../data/translations';
-import { fetchWithRetry, fetchJsonWithRetry } from '../utils/api';
+import { getArticlesSnapshot, subscribeArticles } from '../utils/resources';
+import { useDialog } from '../hooks/useDialog';
 import MarkdownMessage from './MarkdownMessage';
 
 /** Helper transformant n'importe quel lien YouTube en URL d'intégration propre sans cookies tiers */
@@ -40,30 +42,15 @@ function getEmbedUrl(url?: string): string {
 interface ArticlesSectionProps {
   language: Language;
   initialArticleId?: string | null;
-  onClearInitialArticle?: () => void;
+  onOpenedArticleChange?: (id: string | null) => void;
 }
 
-export default function ArticlesSection({ language, initialArticleId, onClearInitialArticle }: ArticlesSectionProps) {
+export default function ArticlesSection({ language, initialArticleId, onOpenedArticleChange }: ArticlesSectionProps) {
+  const articles = useSyncExternalStore(subscribeArticles, getArticlesSnapshot, getArticlesSnapshot);
   const [selectedRubric, setSelectedRubric] = useState<RubricId | 'all'>('all');
   const [mediaFilter, setMediaFilter] = useState<'all' | 'scientific' | 'videos'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [openedArticleId, setOpenedArticleId] = useState<string | null>(null);
-  const [articles, setArticles] = useState<Article[]>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const cached = localStorage.getItem('docsexprime_cache_articles');
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed) && parsed.length >= staticArticles.length) {
-            return parsed;
-          }
-        }
-      } catch {
-        // ignore storage errors
-      }
-    }
-    return staticArticles;
-  });
   const [copiedCitation, setCopiedCitation] = useState(false);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
@@ -148,7 +135,9 @@ export default function ArticlesSection({ language, initialArticleId, onClearIni
       if (typeof window === 'undefined' || !window.speechSynthesis) {
         setTtsError(language === 'fr'
           ? "Votre navigateur ne supporte pas la synthèse vocale."
-          : "متصفحك لا يدعم توليد الصوت.");
+          : language === 'ar'
+          ? "متصفحك لا يدعم توليد الصوت."
+          : "Your browser does not support speech synthesis.");
         return;
       }
 
@@ -231,7 +220,7 @@ export default function ArticlesSection({ language, initialArticleId, onClearIni
         });
 
         audio.addEventListener('error', () => {
-          setTtsError(language === 'fr' ? 'Erreur lors de la lecture audio.' : 'فشل تشغيل الملف الصوتي.');
+          setTtsError(language === 'fr' ? 'Erreur lors de la lecture audio.' : language === 'ar' ? 'فشل تشغيل الملف الصوتي.' : 'Audio playback failed.');
           setIsPlayingTts(false);
           setIsPausedTts(false);
         });
@@ -245,7 +234,9 @@ export default function ArticlesSection({ language, initialArticleId, onClearIni
         // Automatically fallback to browser mode on API failure
         setTtsError(language === 'fr'
           ? "L'assistant vocal intelligent est indisponible. Basculement sur la voix système..."
-          : "الخدمة الصوتية الذكية غير متاحة حالياً. تم الانتقال إلى الصوت المحلي للنظام...");
+          : language === 'ar'
+          ? "الخدمة الصوتية الذكية غير متاحة حالياً. تم الانتقال إلى الصوت المحلي للنظام..."
+          : "The intelligent voice service is unavailable. Switching to the system voice...");
         setTtsMode('browser');
       } finally {
         setTtsLoading(false);
@@ -329,43 +320,18 @@ export default function ArticlesSection({ language, initialArticleId, onClearIni
   };
 
   useEffect(() => {
-    let isMounted = true;
-    const fetchArticles = async () => {
-      try {
-        const data = await fetchJsonWithRetry<Article[]>('/api/articles', undefined, 4, 800);
-        if (isMounted && Array.isArray(data) && data.length > 0) {
-          setArticles(data);
-          try {
-            localStorage.setItem('docsexprime_cache_articles', JSON.stringify(data));
-          } catch {
-            // ignore quota errors
-          }
-        }
-      } catch (err) {
-        console.warn("Articles sync waiting for backend:", err);
-      }
-    };
-    fetchArticles();
-    // Poll for real-time additions/deletions every 10 seconds
-    const interval = setInterval(fetchArticles, 10000);
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (initialArticleId && articles.length > 0) {
-      const article = articles.find((a) => a.id === initialArticleId);
-      if (article) {
-        setSelectedRubric('all');
-        setOpenedArticleId(initialArticleId);
-      }
-      if (onClearInitialArticle) {
-        onClearInitialArticle();
-      }
+    if (!initialArticleId) {
+      setOpenedArticleId(null);
+      return;
     }
-  }, [initialArticleId, articles, onClearInitialArticle]);
+    if (articles.length === 0) return;
+
+    const article = articles.find((a) => a.id === initialArticleId);
+    if (article) {
+      setSelectedRubric('all');
+      setOpenedArticleId(initialArticleId);
+    }
+  }, [initialArticleId, articles]);
 
   // Search and media filter
   const filteredArticles = articles.filter((article) => {
@@ -392,6 +358,15 @@ export default function ArticlesSection({ language, initialArticleId, onClearIni
   });
 
   const openedArticle = articles.find((a) => a.id === openedArticleId);
+  const openArticle = (id: string) => {
+    setOpenedArticleId(id);
+    onOpenedArticleChange?.(id);
+  };
+  const closeArticle = () => {
+    setOpenedArticleId(null);
+    onOpenedArticleChange?.(null);
+  };
+  const articleDialogRef = useDialog<HTMLDivElement>(Boolean(openedArticle), closeArticle);
 
   return (
     <div className="space-y-8 animate-fade-in">
@@ -405,11 +380,13 @@ export default function ArticlesSection({ language, initialArticleId, onClearIni
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder={translations[language].searchPlaceholder}
+          aria-label={translations[language].searchPlaceholder}
           className="w-full bg-white border border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100 focus:outline-none text-slate-800 rounded-xl pl-11 pr-4 py-3 text-sm transition-all shadow-sm"
         />
         {searchQuery && (
           <button
             onClick={() => setSearchQuery('')}
+            aria-label={language === 'fr' ? 'Effacer la recherche' : language === 'ar' ? 'مسح البحث' : 'Clear search'}
             className="absolute inset-y-0 right-0 pr-4 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
           >
             <X size={16} />
@@ -578,7 +555,7 @@ export default function ArticlesSection({ language, initialArticleId, onClearIni
                   <div className="px-5 pb-5 pt-3 border-t border-slate-100 flex items-center justify-between">
                     <span className="text-[11px] text-slate-400 font-medium">DocSexprime v4.0</span>
                     <button
-                      onClick={() => setOpenedArticleId(article.id)}
+                      onClick={() => openArticle(article.id)}
                       className="text-xs font-bold text-indigo-600 hover:text-indigo-700 flex items-center gap-1 transition-colors cursor-pointer"
                     >
                       {language === 'fr' ? 'Consulter le guide' : language === 'ar' ? 'قراءة الدليل' : 'Read Guide'}
@@ -595,7 +572,7 @@ export default function ArticlesSection({ language, initialArticleId, onClearIni
       {/* Article Detail Modal */}
       {openedArticle && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in">
-          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col shadow-xl">
+          <div ref={articleDialogRef} role="dialog" aria-modal="true" aria-labelledby="article-dialog-title" className="bg-white border border-slate-200 rounded-3xl w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col shadow-xl">
             {/* Modal Header */}
             <div className="p-6 border-b border-slate-150 flex justify-between items-start gap-4 bg-slate-50">
               <div>
@@ -609,12 +586,13 @@ export default function ArticlesSection({ language, initialArticleId, onClearIni
                     </span>
                   )}
                 </div>
-                <h3 className="text-xl font-display font-bold text-slate-900 mt-2.5">
+                <h3 id="article-dialog-title" className="text-xl font-display font-bold text-slate-900 mt-2.5">
                   {openedArticle.title[language]}
                 </h3>
               </div>
               <button
-                onClick={() => setOpenedArticleId(null)}
+                onClick={closeArticle}
+                aria-label={language === 'fr' ? 'Fermer l’article' : language === 'ar' ? 'إغلاق المقال' : 'Close article'}
                 className="p-2 bg-white hover:bg-slate-50 text-slate-400 hover:text-slate-600 rounded-full border border-slate-200 shadow-sm transition-colors shrink-0"
               >
                 <X size={18} />
@@ -757,7 +735,12 @@ export default function ArticlesSection({ language, initialArticleId, onClearIni
                             ? 'bg-amber-500 hover:bg-amber-600' 
                             : 'bg-indigo-600 hover:bg-indigo-700'
                       }`}
-                      title={isPlayingTts ? "Pause" : "Play"}
+                      title={isPlayingTts
+                        ? (language === 'fr' ? 'Mettre en pause' : language === 'ar' ? 'إيقاف مؤقت' : 'Pause')
+                        : (language === 'fr' ? 'Lire l’article' : language === 'ar' ? 'تشغيل المقال' : 'Play article')}
+                      aria-label={isPlayingTts
+                        ? (language === 'fr' ? 'Mettre en pause' : language === 'ar' ? 'إيقاف مؤقت' : 'Pause')
+                        : (language === 'fr' ? 'Lire l’article' : language === 'ar' ? 'تشغيل المقال' : 'Play article')}
                     >
                       {ttsLoading ? (
                         <div className="w-5 h-5 border-2 border-indigo-600 border-t-white rounded-full animate-spin"></div>
@@ -777,7 +760,8 @@ export default function ArticlesSection({ language, initialArticleId, onClearIni
                           ? 'border-slate-200 text-slate-700 hover:bg-slate-50 hover:scale-105'
                           : 'border-slate-100 text-slate-300 cursor-not-allowed'
                       }`}
-                      title="Stop"
+                      title={language === 'fr' ? 'Arrêter' : language === 'ar' ? 'إيقاف' : 'Stop'}
+                      aria-label={language === 'fr' ? 'Arrêter la lecture' : language === 'ar' ? 'إيقاف التشغيل' : 'Stop playback'}
                     >
                       <Square size={18} fill="currentColor" />
                     </button>
@@ -795,10 +779,11 @@ export default function ArticlesSection({ language, initialArticleId, onClearIni
                   {/* Browser voice selector if mode is browser */}
                   {ttsMode === 'browser' && browserVoices.length > 0 && (
                     <div className="w-full md:w-auto flex items-center gap-2">
-                      <span className="text-[11px] text-slate-500 whitespace-nowrap">
-                        {language === 'fr' ? 'Voix :' : 'الصوت :'}
-                      </span>
+                      <label htmlFor="article-browser-voice" className="text-[11px] text-slate-500 whitespace-nowrap">
+                        {language === 'fr' ? 'Voix :' : language === 'ar' ? 'الصوت :' : 'Voice:'}
+                      </label>
                       <select
+                        id="article-browser-voice"
                         value={selectedBrowserVoice}
                         onChange={(e) => {
                           stopTts();
@@ -890,10 +875,12 @@ export default function ArticlesSection({ language, initialArticleId, onClearIni
                         }
                       }}
                       className="text-[11px] font-semibold text-slate-600 hover:text-indigo-600 bg-white border border-slate-200 px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors cursor-pointer shadow-xs"
-                      title="Copier les références au format texte"
+                      title={language === 'fr' ? 'Copier les références au format texte' : language === 'ar' ? 'نسخ المراجع كنص' : 'Copy references as text'}
                     >
                       {copiedCitation ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
-                      <span>{copiedCitation ? (language === 'fr' ? 'Copié !' : 'تم النسخ') : (language === 'fr' ? 'Copier' : 'نسخ')}</span>
+                      <span>{copiedCitation
+                        ? (language === 'fr' ? 'Copié !' : language === 'ar' ? 'تم النسخ' : 'Copied!')
+                        : (language === 'fr' ? 'Copier' : language === 'ar' ? 'نسخ' : 'Copy')}</span>
                     </button>
                   </div>
                   <div className="p-3.5 bg-white rounded-xl border border-slate-200/80 text-xs text-slate-700 font-mono leading-relaxed whitespace-pre-wrap">
@@ -907,12 +894,14 @@ export default function ArticlesSection({ language, initialArticleId, onClearIni
                 <ShieldAlert size={18} className="text-indigo-600 shrink-0" />
                 <div>
                   <p className="font-semibold text-slate-800">
-                    {language === 'fr' ? 'Besoin d\'un accompagnement direct ?' : 'هل تحتاج لمساعدة فورية؟'}
+                    {language === 'fr' ? 'Besoin d\'un accompagnement direct ?' : language === 'ar' ? 'هل تحتاج لمساعدة فورية؟' : 'Need direct support?'}
                   </p>
                   <p className="mt-0.5">
                     {language === 'fr'
                       ? 'Appelez gratuitement le 1899 (Tunisie) 24h/24 pour un soutien psychologique ou juridique.'
-                      : 'اتصل مجاناً بالرقم الأخضر الوطني 1899 (تونس) على مدار الساعة لتلقي الدعم النفسي والقانوني والاجتماعي.'}
+                      : language === 'ar'
+                      ? 'اتصل مجاناً بالرقم الأخضر الوطني 1899 (تونس) على مدار الساعة لتلقي الدعم النفسي والقانوني والاجتماعي.'
+                      : 'Call Tunisia’s free 24/7 hotline 1899 for psychological or legal support.'}
                   </p>
                 </div>
               </div>
@@ -921,7 +910,7 @@ export default function ArticlesSection({ language, initialArticleId, onClearIni
             {/* Modal Footer */}
             <div className="p-4 bg-slate-50 border-t border-slate-150 flex justify-end">
               <button
-                onClick={() => setOpenedArticleId(null)}
+                onClick={closeArticle}
                 className="px-5 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold rounded-xl shadow-sm transition-colors cursor-pointer"
               >
                 {language === 'fr' ? 'Fermer' : language === 'ar' ? 'إغلاق' : 'Close'}

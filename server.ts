@@ -1,5 +1,6 @@
 import express from 'express';
 import path from 'path';
+import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import dotenv from 'dotenv';
@@ -9,6 +10,7 @@ import {
   insertQuestion,
   answerQuestion,
   getAllArticles,
+  getArticleById,
   insertArticle,
   deleteArticle,
   getClinicianPasscodeHash,
@@ -18,6 +20,16 @@ import {
 } from './src/db.js';
 import { articles as staticArticles } from './src/data/articles.js';
 import { detectCrisisProtocol, buildCrisisFallbackReply } from './src/utils/crisisProtocol.js';
+import { parseAppLocation } from './src/utils/navigation.js';
+import { toClinicianQAPair, toPublicQAPair } from './src/server/serializers.js';
+import { createRateLimiter } from './src/server/rateLimit.js';
+import {
+  isSafeHttpUrl,
+  isValidRubricId,
+  validateAdvisorInput,
+  validateQuestionInput,
+} from './src/server/validation.js';
+import { renderPrerenderHtml } from './src/server/prerender.js';
 
 dotenv.config();
 
@@ -39,7 +51,61 @@ function getGenAI() {
 }
 
 const app = express();
-app.use(express.json());
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use(express.json({ limit: '64kb' }));
+
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  if (process.env.NODE_ENV === 'production') {
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' https://fonts.gstatic.com",
+        "img-src 'self' data: https:",
+        "media-src 'self' data: blob:",
+        "frame-src https://www.youtube-nocookie.com",
+        "connect-src 'self'",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+      ].join('; ')
+    );
+  }
+  if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
+
+const questionRateLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: 10,
+  message: 'Too many questions submitted. Please try again later.',
+});
+const authRateLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: 10,
+  message: 'Too many authentication attempts. Please try again later.',
+});
+const advisorRateLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: 30,
+  message: 'Too many AI requests. Please wait before trying again.',
+});
+const ttsRateLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: 30,
+  message: 'Too many speech requests. Please wait before trying again.',
+});
 
 // AI Studio dev server runs on port 3000 behind NGINX proxy (which runs on 8080)
 function getPort(): number {
@@ -60,6 +126,7 @@ function getPort(): number {
 }
 
 const PORT = getPort();
+const SITE_URL = (process.env.SITE_URL || 'https://docsexprime-tunisie.onrender.com').replace(/\/$/, '');
 
 // ─── Sécurité & Sessions Praticien ────────────────────────────────────────────
 const SESSION_SECRET = process.env.SESSION_SECRET?.trim() || randomBytes(32).toString('hex');
@@ -186,21 +253,6 @@ function requireClinicianAuth(req: express.Request, res: express.Response, next:
 
 // ─── Helpers : conversion DB → format API ─────────────────────────────────────
 
-/** Convertit une ligne DB (snake_case) vers le format QAPair utilisé par le frontend */
-function dbRowToQAPair(row: any) {
-  return {
-    id: row.id,
-    question: row.question,
-    answer: row.answer ?? undefined,
-    language: row.language,
-    authorAge: row.author_age ?? undefined,
-    authorGender: row.author_gender ?? undefined,
-    clinicalNote: row.clinical_note ?? undefined,
-    createdAt: row.created_at,
-    answeredAt: row.answered_at ?? undefined,
-  };
-}
-
 /** Convertit une ligne DB (snake_case) vers le format Article utilisé par le frontend */
 function dbRowToArticle(row: any) {
   return {
@@ -321,6 +373,7 @@ seedDatabase();
 
 // ─── Health Route ─────────────────────────────────────────────────────────────
 app.get(['/api/health', '/health'], (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.json({ status: 'ok', server: 'DocSexprime Tunisia v4.0', timestamp: new Date().toISOString() });
 });
 
@@ -328,6 +381,7 @@ app.get(['/api/health', '/health'], (_req, res) => {
 
 // GET tous les articles
 app.get('/api/articles', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
   try {
     const rows = getAllArticles();
     if (!rows || rows.length === 0) {
@@ -361,9 +415,19 @@ app.post('/api/articles', requireClinicianAuth, (req, res) => {
       return res.status(400).json({ error: 'Multi-language content is required (fr, ar, en)' });
     }
 
+    if (rubricId !== undefined && !isValidRubricId(rubricId)) {
+      return res.status(400).json({ error: 'Unsupported rubric' });
+    }
+    if (imageUrl !== undefined && !isSafeHttpUrl(imageUrl)) {
+      return res.status(400).json({ error: 'Image URL must be a relative path or an HTTP(S) URL' });
+    }
+    if (videoUrl !== undefined && videoUrl !== '' && !isSafeHttpUrl(videoUrl)) {
+      return res.status(400).json({ error: 'Video URL must be a relative path or an HTTP(S) URL' });
+    }
+
     const newArticle: DBArticle = {
       id: randomUUID(),
-      rubric_id:  typeof rubricId === 'string' && rubricId.trim() ? rubricId.trim() : 'body',
+      rubric_id:  rubricId ?? 'body',
       title_fr:   title.fr.trim(),
       title_ar:   title.ar.trim(),
       title_en:   title.en.trim(),
@@ -385,7 +449,7 @@ app.post('/api/articles', requireClinicianAuth, (req, res) => {
     res.status(201).json(dbRowToArticle(newArticle));
   } catch (err: any) {
     console.error('Error inserting article:', err);
-    res.status(500).json({ error: 'Internal Server Error', message: err.message });
+    res.status(500).json({ error: 'Internal Server Error' });
   }
 });
 
@@ -398,41 +462,69 @@ app.delete('/api/articles/:id', requireClinicianAuth, (req, res) => {
     res.json({ success: true, message: 'Article deleted successfully' });
   } catch (err: any) {
     console.error('Error deleting article:', err);
-    res.status(500).json({ error: 'Internal Server Error', message: err.message });
+    res.status(500).json({ error: 'Internal Server Error' });
   }
 });
 
 // ─── Routes API Questions ─────────────────────────────────────────────────────
 
-// GET toutes les questions
+// GET toutes les questions publiques (sans notes cliniques internes)
 app.get('/api/questions', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     const rows = getAllQuestions();
-    res.json(rows.map(dbRowToQAPair));
+    res.json(rows.map(toPublicQAPair));
   } catch (err: any) {
     console.error('Error in /api/questions:', err);
-    res.status(500).json({ error: 'Failed to fetch questions', message: err.message });
+    res.status(500).json({ error: 'Failed to fetch questions' });
+  }
+});
+
+// GET toutes les questions pour l'espace praticien authentifié
+app.get('/api/clinician/questions', requireClinicianAuth, (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    res.json(getAllQuestions().map(toClinicianQAPair));
+  } catch (err: any) {
+    console.error('Error in /api/clinician/questions:', err);
+    res.status(500).json({ error: 'Failed to fetch questions' });
   }
 });
 
 // POST soumettre une nouvelle question anonyme
-app.post('/api/questions', (req, res) => {
-  const { question, language, authorAge, authorGender } = req.body;
-  if (!question?.trim()) {
-    return res.status(400).json({ error: 'Question text is required' });
+app.post('/api/questions', questionRateLimiter, (req, res) => {
+  const validation = validateQuestionInput(req.body);
+  if ('error' in validation) {
+    return res.status(400).json({ error: validation.error });
   }
 
+  const { question, language, authorAge, authorGender } = validation.value;
   const newQ = {
-    id:          randomUUID(),
-    question:    question.trim(),
-    language:    language || 'fr',
-    authorAge:   authorAge ? parseInt(authorAge) : undefined,
-    authorGender: authorGender || undefined,
-    createdAt:   new Date().toISOString(),
+    id: randomUUID(),
+    question,
+    language,
+    authorAge,
+    authorGender,
+    createdAt: new Date().toISOString(),
   };
 
-  insertQuestion(newQ);
-  res.status(201).json(dbRowToQAPair({ ...newQ, author_age: newQ.authorAge, author_gender: newQ.authorGender, created_at: newQ.createdAt, answer: null, clinical_note: null, answered_at: null }));
+  try {
+    insertQuestion(newQ);
+    res.status(201).json(toPublicQAPair({
+      id: newQ.id,
+      question: newQ.question,
+      answer: null,
+      language: newQ.language,
+      author_age: newQ.authorAge ?? null,
+      author_gender: newQ.authorGender ?? null,
+      clinical_note: null,
+      created_at: newQ.createdAt,
+      answered_at: null,
+    }));
+  } catch (err: any) {
+    console.error('Error inserting question:', err);
+    res.status(500).json({ error: 'Failed to submit question' });
+  }
 });
 
 // POST publier une réponse de clinicien (Protégé)
@@ -443,6 +535,12 @@ app.post('/api/questions/:id/answer', requireClinicianAuth, (req, res) => {
   if (typeof answer !== 'string' || !answer.trim()) {
     return res.status(400).json({ error: 'Answer text is required' });
   }
+  if (answer.length > 12000) {
+    return res.status(400).json({ error: 'Answer must be 12000 characters or fewer' });
+  }
+  if (clinicalNote !== undefined && (typeof clinicalNote !== 'string' || clinicalNote.length > 2000)) {
+    return res.status(400).json({ error: 'Clinical note must be 2000 characters or fewer' });
+  }
 
   const answeredAt = new Date().toISOString();
   const note = typeof clinicalNote === 'string' && clinicalNote.trim() ? clinicalNote.trim() : null;
@@ -450,14 +548,13 @@ app.post('/api/questions/:id/answer', requireClinicianAuth, (req, res) => {
 
   if (!updated) return res.status(404).json({ error: 'Question not found' });
 
-  // Retourner la question mise à jour
-  const rows = getAllQuestions();
-  const q = rows.find(r => r.id === id);
-  res.json(dbRowToQAPair(q));
+  const q = getAllQuestions().find((row) => row.id === id);
+  res.json(toClinicianQAPair(q!));
 });
 
 // ─── Routes Authentification & Sécurité Praticien ────────────────────────────
 app.get('/api/auth/clinician/status', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const envPasscode = (process.env.CLINICIAN_PASSCODE || '').trim();
   const dbHash = getClinicianPasscodeHash();
   res.json({
@@ -465,7 +562,8 @@ app.get('/api/auth/clinician/status', (_req, res) => {
   });
 });
 
-app.post('/api/auth/clinician/setup', (req, res) => {
+app.post('/api/auth/clinician/setup', authRateLimiter, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const envPasscode = (process.env.CLINICIAN_PASSCODE || '').trim();
   const existingHash = getClinicianPasscodeHash();
 
@@ -509,7 +607,8 @@ app.post('/api/auth/clinician/setup', (req, res) => {
   });
 });
 
-app.post('/api/auth/clinician', (req, res) => {
+app.post('/api/auth/clinician', authRateLimiter, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const { passcode } = req.body || {};
   if (!passcode || typeof passcode !== 'string' || !passcode.trim()) {
     return res.status(400).json({ success: false, error: 'Veuillez saisir un code d\'accès.' });
@@ -545,6 +644,7 @@ app.post('/api/auth/clinician', (req, res) => {
 });
 
 app.post('/api/auth/clinician/logout', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const token = extractBearerToken(req);
   if (token) {
     const payload = verifyClinicianToken(token);
@@ -558,7 +658,8 @@ app.post('/api/auth/clinician/logout', (req, res) => {
 
 // ─── Route Export Données Cliniques (JSON - Protégée) ─────────────────────────
 app.get('/api/export/qa', requireClinicianAuth, (_req, res) => {
-  const questions = getAllQuestions().map(dbRowToQAPair);
+  res.setHeader('Cache-Control', 'no-store');
+  const questions = getAllQuestions().map(toClinicianQAPair);
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Content-Disposition', 'attachment; filename="docsexprime_qa_export.json"');
   res.json({
@@ -627,15 +728,17 @@ function isNonRetryableGeminiError(err: any): { status: number; code: 'INVALID_A
 }
 
 // API Route: Call Gemini as Virtual Sexologist Advisor "Amel"
-app.post('/api/amel-advisor', async (req, res) => {
-  const { prompt, language = 'fr', history } = req.body || {};
-
-  if (typeof prompt !== 'string' || !prompt.trim()) {
-    return res.status(400).json({ error: 'Prompt is required', code: 'EMPTY_PROMPT' });
+app.post('/api/amel-advisor', advisorRateLimiter, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const validation = validateAdvisorInput(req.body);
+  if ('error' in validation) {
+    return res.status(400).json({ error: validation.error, code: 'INVALID_INPUT' });
   }
 
+  const { prompt, history } = validation.value;
+  const language = validation.value.language;
   const crisis = detectCrisisProtocol(prompt);
-  const lang: 'fr' | 'ar' | 'en' = language === 'ar' ? 'ar' : language === 'en' ? 'en' : 'fr';
+  const lang: 'fr' | 'ar' | 'en' = language;
 
   const ai = getGenAI();
   if (!ai) {
@@ -688,7 +791,7 @@ Tunisia-specific public health & legal context (cite only when relevant to the u
     const validContents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
 
     for (const h of Array.isArray(history) ? history : []) {
-      const role: 'user' | 'model' = (h?.role === 'assistant' || h?.role === 'model') ? 'model' : 'user';
+      const role: 'user' | 'model' = h?.role === 'model' ? 'model' : 'user';
       if (typeof h?.text !== 'string' || !h.text.trim()) continue;
       if (validContents.length === 0 && role === 'model') continue;
       if (validContents.length > 0 && validContents[validContents.length - 1].role === role) continue;
@@ -807,11 +910,18 @@ Tunisia-specific public health & legal context (cite only when relevant to the u
 });
 
 // API Route: Text-To-Speech for Articles using gemini-3.8-flash-lite-tts
-app.post('/api/articles/tts', async (req, res) => {
-  const { text, language, voice } = req.body;
+app.post('/api/articles/tts', ttsRateLimiter, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const { text, language, voice } = req.body || {};
 
-  if (!text || !text.trim()) {
+  if (typeof text !== 'string' || !text.trim()) {
     return res.status(400).json({ error: 'Text is required for synthesis' });
+  }
+  if (text.length > 30000) {
+    return res.status(400).json({ error: 'Text is too long for synthesis' });
+  }
+  if (voice !== undefined && (typeof voice !== 'string' || voice.length > 80)) {
+    return res.status(400).json({ error: 'Invalid voice selection' });
   }
 
   const ai = getGenAI();
@@ -891,16 +1001,102 @@ app.post('/api/articles/tts', async (req, res) => {
 
 // ─── Sécurité API : Empêcher toute route /api/* de basculer vers le fallback HTML de Vite ───
 app.use('/api', (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error('[API Error]', err);
-  let status = Number(err?.status || 500);
-  if (status === 403) status = 401;
-  if (status === 502 || status === 503 || status === 504) status = 500;
-  res.status(status).json({ error: err.message || 'Internal Server Error' });
+  if (err?.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Invalid JSON body' });
+  }
+  if (err?.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Request body is too large' });
+  }
+
+  const status = Number(err?.status || 500);
+  if (status >= 500) console.error('[API Error]', err);
+  res.status(status >= 400 && status < 600 ? status : 500).json({
+    error: status >= 500 ? 'Internal Server Error' : 'Invalid request',
+  });
 });
 
 app.all('/api/*', (req, res) => {
   res.status(404).json({ error: `Route API ${req.method} ${req.path} introuvable` });
 });
+
+app.get('/robots.txt', (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${SITE_URL}/sitemap.xml\n`);
+});
+
+app.get('/sitemap.xml', (_req, res) => {
+  const articleRows = getAllArticles();
+  const paths = ['/', '/articles', '/guidance', '/amel', '/questions', '/quizzes', '/centres'];
+  const urls = [
+    ...paths.map((route) => ({ loc: `${SITE_URL}${route}`, lastmod: undefined as string | undefined })),
+    ...articleRows.map((row) => ({ loc: `${SITE_URL}/articles/${encodeURIComponent(row.id)}`, lastmod: row.created_at })),
+  ];
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls
+    .map(({ loc, lastmod }) => `  <url><loc>${loc}</loc>${lastmod ? `<lastmod>${lastmod}</lastmod>` : ''}</url>`)
+    .join('\n')}\n</urlset>`;
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.type('application/xml').send(xml);
+});
+
+function getPrerenderContent(requestPath: string) {
+  const location = parseAppLocation(requestPath);
+  const canonicalUrl = new URL(requestPath, SITE_URL).toString();
+  const defaults: Record<string, { title: string; description: string; heading: string }> = {
+    home: {
+      title: 'DocSexprime Tunisia — Éducation sexuelle clinique et soutien',
+      description: 'Articles scientifiques, arbres décisionnels, annuaire de structures et accompagnement en français, arabe et anglais.',
+      heading: 'DocSexprime Tunisia',
+    },
+    articles: {
+      title: 'Articles et guides — DocSexprime Tunisia',
+      description: 'Guides cliniques et ressources scientifiques sur la santé sexuelle, la contraception et le consentement.',
+      heading: 'Articles et guides cliniques',
+    },
+    guidance: {
+      title: 'Arbres décisionnels — DocSexprime Tunisia',
+      description: 'Des conduites à tenir claires pour la contraception, les IST, la grossesse et la sécurité.',
+      heading: 'Arbres décisionnels cliniques',
+    },
+    chat: {
+      title: 'Amel, assistante en sexologie clinique — DocSexprime Tunisia',
+      description: 'Posez une question à Amel, assistante virtuelle fondée sur la sexologie clinique.',
+      heading: 'Amel, assistante virtuelle',
+    },
+    qa: {
+      title: 'Questions et réponses — DocSexprime Tunisia',
+      description: 'Questions anonymes et réponses cliniques sur la santé sexuelle et le bien-être.',
+      heading: 'Questions et réponses',
+    },
+    quizzes: {
+      title: 'Quiz santé et consentement — DocSexprime Tunisia',
+      description: 'Testez vos connaissances avec des quiz cliniques et des explications sourcées.',
+      heading: 'Quiz santé et consentement',
+    },
+    map: {
+      title: 'Annuaire des structures — DocSexprime Tunisia',
+      description: 'Cliniques, dépistage, soutien psychologique et structures d’urgence en Tunisie.',
+      heading: 'Annuaire des structures de soutien',
+    },
+  };
+
+  if (location.articleId) {
+    const row = getArticleById(location.articleId);
+    if (row) {
+      const article = dbRowToArticle(row);
+      return {
+        title: `${article.title.fr} — DocSexprime Tunisia`,
+        description: article.summary.fr || article.content.fr.slice(0, 180),
+        heading: article.title.fr,
+        paragraphs: article.summary.fr ? [article.summary.fr] : [],
+        canonicalUrl,
+        imageUrl: article.imageUrl,
+      };
+    }
+  }
+
+  const content = defaults[location.tab];
+  return { ...content, paragraphs: [content.description], canonicalUrl };
+}
 
 // Setup Vite Dev Server Middleware or Production Static Server
 async function startServer() {
@@ -964,9 +1160,33 @@ async function startServer() {
       });
     } else {
       const distPath = path.join(process.cwd(), 'dist');
-      app.use(express.static(distPath));
-      app.get('*', (_req, res) => {
-        res.sendFile(path.join(distPath, 'index.html'));
+      const indexTemplate = fs.readFileSync(path.join(distPath, 'index.html'), 'utf8');
+      app.use(express.static(distPath, {
+        setHeaders(res, filePath) {
+          if (filePath.endsWith(`${path.sep}sw.js`)) {
+            res.setHeader('Cache-Control', 'no-cache');
+            res.setHeader('Service-Worker-Allowed', '/');
+          } else if (filePath.endsWith(`${path.sep}manifest.webmanifest`)) {
+            res.setHeader('Cache-Control', 'public, max-age=3600');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (filePath.endsWith(`${path.sep}index.html`)) {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=3600');
+          }
+        },
+      }));
+      app.get('*', (req, res) => {
+        if (
+          req.path.startsWith('/assets/') ||
+          /\.(?:js|css|png|jpe?g|webp|svg|ico|woff2?|map)$/i.test(req.path)
+        ) {
+          return res.status(404).type('text/plain').send('Not found');
+        }
+        const content = getPrerenderContent(req.path);
+        res.setHeader('Cache-Control', 'no-cache');
+        res.type('html').send(renderPrerenderHtml(indexTemplate, content));
       });
     }
 

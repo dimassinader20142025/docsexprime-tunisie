@@ -60,9 +60,9 @@ export default function AmelChat({ language, onOpenDirectory }: AmelChatProps) {
     stopAudioPlayback();
     audioCacheRef.current.clear();
     const welcomeMessages = {
-      fr: "Bonjour ! Je suis Amel, votre conseillère en sexologie clinique. Posez-moi vos questions en toute confidentialité, sans tabou. Comment puis-je vous aider aujourd'hui ?",
-      ar: "عسلامة! أنا أمل، مستشارتك الافتراضية في علم الجنس العيادي. تنجم تسألني أي سؤال بكل سرية وبدون حرج. كيفاش ننجم نعاونك اليوم؟",
-      en: "Hello! I am Amel, your virtual clinical sexology advisor. Feel free to ask your questions in complete confidentiality and without judgment. How can I help you today?"
+      fr: "Bonjour ! Je suis Amel, votre conseillère IA en sexologie clinique. Posez-moi vos questions sans jugement. Comment puis-je vous aider aujourd'hui ?",
+      ar: "عسلامة! أنا أمل، مستشارتك الافتراضية في علم الجنس العيادي. تنجم تسألني دون أحكام أخلاقية. كيفاش ننجم نعاونك اليوم؟",
+      en: "Hello! I am Amel, your virtual clinical sexology advisor. Ask me questions without judgment. How can I help you today?"
     };
 
     setMessages([
@@ -339,9 +339,9 @@ export default function AmelChat({ language, onOpenDirectory }: AmelChatProps) {
     audioCacheRef.current.clear();
     setConfirmClear(false);
     const welcomeMessages = {
-      fr: "Bonjour ! Je suis Amel, votre conseillère en sexologie clinique. Posez-moi vos questions en toute confidentialité, sans tabou. Comment puis-je vous aider aujourd'hui ?",
-      ar: "عسلامة! أنا أمل، مستشارتك الافتراضية في علم الجنس العيادي. تنجم تسألني أي سؤال بكل سرية وبدون حرج. كيفاش ننجم نعاونك اليوم؟",
-      en: "Hello! I am Amel, your virtual clinical sexology advisor. Feel free to ask your questions in complete confidentiality and without judgment. How can I help you today?"
+      fr: "Bonjour ! Je suis Amel, votre conseillère IA en sexologie clinique. Posez-moi vos questions sans jugement. Comment puis-je vous aider aujourd'hui ?",
+      ar: "عسلامة! أنا أمل، مستشارتك الافتراضية في علم الجنس العيادي. تنجم تسألني دون أحكام أخلاقية. كيفاش ننجم نعاونك اليوم؟",
+      en: "Hello! I am Amel, your virtual clinical sexology advisor. Ask me questions without judgment. How can I help you today?"
     };
     setMessages([
       {
@@ -381,6 +381,7 @@ export default function AmelChat({ language, onOpenDirectory }: AmelChatProps) {
                 stopAudioPlayback();
               }
             }}
+            aria-pressed={autoSpeak}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
               autoSpeak
                 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200'
@@ -400,7 +401,9 @@ export default function AmelChat({ language, onOpenDirectory }: AmelChatProps) {
             </span>
           </button>
           <button 
+            type="button"
             onClick={clearChat}
+            aria-label={language === 'fr' ? 'Effacer la conversation' : language === 'ar' ? 'مسح المحادثة' : 'Clear conversation'}
             className="p-2 text-slate-400 hover:text-indigo-600 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
             title={language === 'fr' ? 'Effacer la conversation' : language === 'ar' ? 'مسح المحادثة' : 'Clear conversation'}
           >
@@ -414,15 +417,15 @@ export default function AmelChat({ language, onOpenDirectory }: AmelChatProps) {
         <Sparkles size={14} className="text-indigo-600 shrink-0" />
         <span>
           {language === 'fr' 
-            ? "Anonymat garanti. Réponses fondées sur la sexologie clinique et adaptées à notre culture."
+            ? "Service d'IA : vos messages peuvent être traités par notre fournisseur d'IA. Ne partagez aucun nom ni information identifiante. Amel ne remplace pas un avis médical."
             : language === 'ar'
-            ? "سرية تامة ومضمونة. إجابات علمية مستندة لعلم الجنس العيادي ومتوافقة مع مجتمعنا."
-            : "Guaranteed anonymity. Scientifically grounded answers adapted to our Tunisian cultural context."}
+            ? "خدمة ذكاء اصطناعي: قد يعالج مزود الخدمة رسائلك. لا تشارك اسمك أو أي معلومات تحدد هويتك. أمل لا تغني عن استشارة طبية."
+            : "AI service: your messages may be processed by our AI provider. Do not share names or identifying details. Amel does not replace medical advice."}
         </span>
       </div>
 
       {/* Messages Window */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50/50">
+      <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50/50" role="log" aria-live="polite" aria-label={language === 'fr' ? 'Conversation avec Amel' : language === 'ar' ? 'المحادثة مع أمل' : 'Conversation with Amel'}>
         {messages.map((message) => {
           const isAssistant = message.sender === 'assistant';
           const isError = Boolean(message.isError);
@@ -570,6 +573,7 @@ export default function AmelChat({ language, onOpenDirectory }: AmelChatProps) {
       <form onSubmit={handleSend} className="p-4 bg-white border-t border-slate-150 flex items-center gap-2">
         <input
           type="text"
+          aria-label={language === 'fr' ? 'Votre message à Amel' : language === 'ar' ? 'رسالتك إلى أمل' : 'Your message to Amel'}
           value={inputValue}
           onChange={(e) => setInputValue(e.target.value)}
           placeholder={translations[language].chatInputPlaceholder}
@@ -578,6 +582,7 @@ export default function AmelChat({ language, onOpenDirectory }: AmelChatProps) {
         />
         <button
           type="submit"
+          aria-label={language === 'fr' ? 'Envoyer le message' : language === 'ar' ? 'إرسال الرسالة' : 'Send message'}
           disabled={!inputValue.trim() || isLoading}
           className="p-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl transition-colors shadow-md shadow-indigo-100 disabled:opacity-40 disabled:cursor-not-allowed"
         >

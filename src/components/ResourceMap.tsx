@@ -139,6 +139,13 @@ export default function ResourceMap({
       hotlineBanner:
         'Ligne Verte Nationale ONFP & Loi 58 (Aide & Écoute 24h/24) : Appelez le 1899 (Gratuit & Anonyme)',
       searchPlaceholder: 'Rechercher par nom, ville, service ou gouvernorat...',
+      searchLabel: 'Rechercher une structure',
+      referenceGovLabel: 'Gouvernorat de référence',
+      typeFilterLabel: 'Type de structure',
+      govFilterLabel: 'Gouvernorat',
+      saveBookmark: 'Ajouter aux favoris',
+      removeBookmark: 'Retirer des favoris',
+      bookmarksFilterLabel: 'Afficher uniquement les favoris',
       filterAll: 'Toutes les structures',
       filterClinic: 'Cliniques ONFP',
       filterScreening: 'Dépistage Anonyme (ATL/ADLI)',
@@ -162,12 +169,12 @@ export default function ResourceMap({
       coordsCopied: 'Coordonnées GPS copiées !',
       noResults: 'Aucune structure ne correspond à vos critères de recherche.',
       disclaimer:
-        'Toutes les structures répertoriées garantissent la confidentialité de vos échanges. Les dépistages IST/VIH sont gratuits, anonymes et réalisés sans accord parental requis pour les mineurs.',
+        'Les centres répertoriés sont tenus de protéger la confidentialité. Confirmez directement auprès du centre les conditions de dépistage, les tarifs et les règles applicables aux mineurs.',
       legendTitle: 'Légende des structures',
       sidebarTitle: 'Structures disponibles',
       bookmarkedOnly: 'Favoris',
       bookmarkEmpty:
-        "Vous n'avez pas encore enregistré de structure. Cliquez sur l'icône de cœur pour la sauvegarder.",
+        "Vous n'avez pas encore enregistré de structure. Cliquez sur l'icône de cœur pour la sauvegarder dans ce navigateur.",
       toastSaved: 'Structure enregistrée dans vos favoris !',
       toastRemoved: 'Structure retirée de vos favoris.',
       serviceFilterTitle: 'Filtrer par types de services :',
@@ -186,6 +193,13 @@ export default function ResourceMap({
       hotlineBanner:
         'الرقم الأخضر الوطني للإصغاء والحماية (24/24): اتصل بـ 1899 (مجاني وسري)',
       searchPlaceholder: 'ابحث باسم المركز، الولاية أو الخدمة...',
+      searchLabel: 'البحث عن هيكل',
+      referenceGovLabel: 'ولاية مرجعية',
+      typeFilterLabel: 'نوع الهيكل',
+      govFilterLabel: 'الولاية',
+      saveBookmark: 'إضافة إلى المفضلة',
+      removeBookmark: 'إزالة من المفضلة',
+      bookmarksFilterLabel: 'عرض المفضلة فقط',
       filterAll: 'جميع الهياكل',
       filterClinic: 'عيادات الديوان الوطني للأسرة',
       filterScreening: 'تقصي مجهول وسري (ATL/ADLI)',
@@ -209,12 +223,12 @@ export default function ResourceMap({
       coordsCopied: 'تم نسخ الإحداثيات الجغرافية!',
       noResults: 'لم نجد أي مركز يطابق معايير البحث الخاصة بك.',
       disclaimer:
-        'جميع الهياكل المذكورة تضمن السرية المطلقة. تحاليل تقصي السيدا والأمراض المنقولة جنسياً مجانية وسرية وتتم دون الحاجة لموافقة الأولياء للقصر.',
+        'من المتوقع أن تحمي الهياكل المذكورة سرية المعطيات. يؤكد المركز مباشرة شروط التحاليل والأسعار والقواعد المطبقة على القصر.',
       legendTitle: 'مفاتيح الخريطة',
       sidebarTitle: 'الهياكل المتوفرة',
       bookmarkedOnly: 'مفضلتي',
       bookmarkEmpty:
-        'لم تقم بحفظ أي هيكل بعد. اضغط على رمز القلب لحفظه والوصول إليه دون إنترنت.',
+        'لم تقم بحفظ أي هيكل بعد. اضغط على رمز القلب لحفظه في هذا المتصفح.',
       toastSaved: 'تم حفظ الهيكل في مفضلتك!',
       toastRemoved: 'تمت إزالة الهيكل من مفضلتك.',
       serviceFilterTitle: 'تصفية حسب نوع الخدمات:',
@@ -233,6 +247,13 @@ export default function ResourceMap({
       hotlineBanner:
         'National 24/7 ONFP & Law 58 Helpline (Listening & Protection): Call 1899 (Free & Anonymous)',
       searchPlaceholder: 'Search by name, city, service, or governorate...',
+      searchLabel: 'Search support structures',
+      referenceGovLabel: 'Reference governorate',
+      typeFilterLabel: 'Structure type',
+      govFilterLabel: 'Governorate',
+      saveBookmark: 'Save to bookmarks',
+      removeBookmark: 'Remove from bookmarks',
+      bookmarksFilterLabel: 'Show bookmarks only',
       filterAll: 'All structure types',
       filterClinic: 'ONFP Family Clinics',
       filterScreening: 'Anonymous Testing (ATL/ADLI)',
@@ -256,12 +277,12 @@ export default function ResourceMap({
       coordsCopied: 'GPS coordinates copied!',
       noResults: 'No support structures match your filters.',
       disclaimer:
-        'All listed centers uphold strict confidentiality. STI/HIV testing is free, anonymous, and provided without requiring parental consent for minors.',
+        'Listed centers are expected to protect confidentiality. Confirm testing conditions, fees, and rules for minors directly with the center.',
       legendTitle: 'Map Legend',
       sidebarTitle: 'Available Structures',
       bookmarkedOnly: 'Bookmarks',
       bookmarkEmpty:
-        "You haven't bookmarked any center yet. Tap the heart icon to save a center offline.",
+        "You haven't bookmarked any center yet. Tap the heart icon to save it in this browser.",
       toastSaved: 'Structure saved to bookmarks!',
       toastRemoved: 'Structure removed from bookmarks.',
       serviceFilterTitle: 'Filter by service type:',
@@ -599,6 +620,7 @@ export default function ResourceMap({
               </button>
 
               <select
+                aria-label={t.referenceGovLabel}
                 value={
                   userCoords?.source === 'gov'
                     ? Object.keys(TUNISIAN_GOVERNORATE_CENTROIDS).find(
@@ -646,7 +668,7 @@ export default function ResourceMap({
             )}
 
             {geoError && (
-              <p className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5">
+              <p role="alert" className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5">
                 {geoError}
               </p>
             )}
@@ -659,6 +681,7 @@ export default function ResourceMap({
             </div>
             <input
               type="text"
+              aria-label={t.searchLabel}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t.searchPlaceholder}
@@ -675,6 +698,7 @@ export default function ResourceMap({
               <button
                 type="button"
                 onClick={() => setFilterScreening(!filterScreening)}
+                aria-pressed={filterScreening}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer border ${
                   filterScreening
                     ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
@@ -691,6 +715,7 @@ export default function ResourceMap({
               <button
                 type="button"
                 onClick={() => setFilterCounseling(!filterCounseling)}
+                aria-pressed={filterCounseling}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer border ${
                   filterCounseling
                     ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
@@ -707,6 +732,7 @@ export default function ResourceMap({
               <button
                 type="button"
                 onClick={() => setFilterHealth(!filterHealth)}
+                aria-pressed={filterHealth}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer border ${
                   filterHealth
                     ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
@@ -727,6 +753,7 @@ export default function ResourceMap({
           <div className="flex flex-col sm:flex-row gap-3">
             <div className="flex-1">
               <select
+                aria-label={t.typeFilterLabel}
                 value={selectedType}
                 onChange={(e) => setSelectedType(e.target.value)}
                 className="w-full bg-white border border-slate-200 focus:border-indigo-600 focus:outline-none text-slate-750 text-xs font-semibold rounded-xl px-3.5 py-3 transition-all cursor-pointer shadow-sm"
@@ -742,6 +769,7 @@ export default function ResourceMap({
 
             <div className="flex-1">
               <select
+                aria-label={t.govFilterLabel}
                 value={selectedGov}
                 onChange={(e) => setSelectedGov(e.target.value)}
                 className="w-full bg-white border border-slate-200 focus:border-indigo-600 focus:outline-none text-slate-750 text-xs font-semibold rounded-xl px-3.5 py-3 transition-all cursor-pointer shadow-sm"
@@ -758,6 +786,8 @@ export default function ResourceMap({
             <button
               type="button"
               onClick={() => setShowOnlyBookmarks(!showOnlyBookmarks)}
+              aria-pressed={showOnlyBookmarks}
+              aria-label={t.bookmarksFilterLabel}
               className={`flex items-center justify-center gap-1.5 px-4 py-3 rounded-xl border font-bold text-xs transition-all cursor-pointer shadow-sm shrink-0 sm:w-auto w-full ${
                 showOnlyBookmarks
                   ? 'bg-rose-50 border-rose-300 text-rose-600'
@@ -837,12 +867,14 @@ export default function ResourceMap({
                           <button
                             type="button"
                             onClick={(e) => toggleBookmark(center.id, e)}
+                            aria-label={isBookmarked ? t.removeBookmark : t.saveBookmark}
+                            aria-pressed={isBookmarked}
+                            title={isBookmarked ? t.removeBookmark : t.saveBookmark}
                             className={`p-1.5 rounded-lg border transition-all cursor-pointer ${
                               isBookmarked
                                 ? 'bg-rose-50 border-rose-200 text-rose-500 hover:bg-rose-100'
                                 : 'bg-slate-50 border-slate-200 text-slate-400 hover:text-slate-600'
                             }`}
-                            title={isBookmarked ? t.toastRemoved : t.toastSaved}
                           >
                             <Heart
                               size={12}
@@ -854,7 +886,15 @@ export default function ResourceMap({
 
                       <div>
                         <h4 className="font-display font-semibold text-sm text-slate-900 group-hover:text-indigo-600 transition-colors">
-                          {center.name[language]}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCenterId(center.id)}
+                            aria-expanded={isSelected}
+                            aria-controls={`center-details-${center.id}`}
+                            className="text-start hover:text-indigo-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded"
+                          >
+                            {center.name[language]}
+                          </button>
                         </h4>
                         <p className="text-xs text-slate-500 mt-1 leading-relaxed">
                           {center.address[language]}
@@ -862,7 +902,7 @@ export default function ResourceMap({
                       </div>
 
                       {isSelected && (
-                        <div className="pt-3 border-t border-indigo-100/70 space-y-3 animate-fade-in">
+                        <div id={`center-details-${center.id}`} className="pt-3 border-t border-indigo-100/70 space-y-3 animate-fade-in">
                           <div className="space-y-1.5">
                             <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
                               {t.servicesTitle}
@@ -1010,7 +1050,17 @@ export default function ResourceMap({
                     <g
                       key={center.id}
                       className="cursor-pointer group"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={center.name[language]}
+                      aria-pressed={isSelected}
                       onClick={() => setSelectedCenterId(center.id)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          setSelectedCenterId(center.id);
+                        }
+                      }}
                     >
                       {isSelected && (
                         <circle
@@ -1191,7 +1241,7 @@ export default function ResourceMap({
 
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-20 md:bottom-6 right-6 bg-slate-900/95 backdrop-blur-md text-white text-xs font-semibold px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 z-50 border border-slate-800 animate-fade-in">
+        <div role="status" aria-live="polite" className="fixed bottom-20 md:bottom-6 right-6 bg-slate-900/95 backdrop-blur-md text-white text-xs font-semibold px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2 z-50 border border-slate-800 animate-fade-in">
           <Heart size={13} className="fill-rose-500 text-rose-500" />
           <span>{toastMessage}</span>
         </div>

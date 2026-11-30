@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Download, Share, X, CheckCircle2 } from 'lucide-react';
 import { Language } from '../types';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { useDialog } from '../hooks/useDialog';
 
 interface PWAInstallButtonProps {
   language: Language;
@@ -10,6 +11,7 @@ interface PWAInstallButtonProps {
 export default function PWAInstallButton({ language }: PWAInstallButtonProps) {
   const { isInstalled, isIOS, canPrompt, promptInstall } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const dialogRef = useDialog<HTMLDivElement>(showIOSGuide, () => setShowIOSGuide(false));
 
   if (isInstalled) return null;
   if (!canPrompt && !isIOS) return null;
@@ -44,13 +46,17 @@ export default function PWAInstallButton({ language }: PWAInstallButtonProps) {
       {showIOSGuide && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
           <div
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pwa-ios-guide-title"
             dir={language === 'ar' ? 'rtl' : 'ltr'}
             className="bg-white text-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-indigo-700">
                 <Download size={18} />
-                <h3 className="font-display font-bold text-base">
+                <h3 id="pwa-ios-guide-title" className="font-display font-bold text-base">
                   {language === 'ar'
                     ? 'تثبيت DocSexprime على iOS'
                     : language === 'en'
@@ -61,6 +67,7 @@ export default function PWAInstallButton({ language }: PWAInstallButtonProps) {
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
+                aria-label={language === 'ar' ? 'إغلاق دليل التثبيت' : language === 'en' ? 'Close installation guide' : 'Fermer le guide d’installation'}
                 className="p-1 text-slate-400 hover:text-slate-600 rounded-lg"
               >
                 <X size={18} />
@@ -100,10 +107,10 @@ export default function PWAInstallButton({ language }: PWAInstallButtonProps) {
                 <span className="flex items-center gap-1.5">
                   <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
                   {language === 'ar'
-                    ? 'تصفح المنصة بخصوصية وبدون إنترنت في أي وقت.'
+                    ? 'يمكنك الرجوع إلى المحتوى المحمّل أو المخزّن مؤقتاً دون اتصال. المحادثة والإرسال والتحديثات تتطلب اتصالاً بالإنترنت.'
                     : language === 'en'
-                    ? 'Use the platform privately and offline anytime.'
-                    : 'Accédez à vos guides, arbres décisionnels et numéros d’urgence même hors ligne.'}
+                    ? 'Previously loaded or cached content may be available offline. Chat, submissions, and updates require an internet connection.'
+                    : 'Les contenus déjà chargés ou mis en cache peuvent rester disponibles hors ligne. La discussion, les envois et les mises à jour nécessitent une connexion.'}
                 </span>
               </li>
             </ol>
